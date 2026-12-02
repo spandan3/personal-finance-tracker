@@ -53,7 +53,8 @@ def _filtered(user: User, start: date | None, end: date | None, category: str | 
     if category:
         stmt = stmt.where(Transaction.category == category.lower())
     if q:
-        stmt = stmt.where(Transaction.description.ilike(f"%{q}%"))
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        stmt = stmt.where(Transaction.description.ilike(f"%{escaped}%", escape="\\"))
     return stmt
 
 
@@ -63,7 +64,7 @@ def list_transactions(
     end: date | None = None,
     category: str | None = None,
     q: str | None = Query(default=None, max_length=100),
-    limit: int = Query(default=500, le=5000),
+    limit: int = Query(default=5000, ge=1, le=10000),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
@@ -99,7 +100,7 @@ def update_transaction(
     tx_id: int, body: TransactionUpdate, user: User = Depends(current_user), db: Session = Depends(get_db)
 ):
     tx = _owned(tx_id, user, db)
-    changes = body.model_dump(exclude_unset=True)
+    changes = body.model_dump(exclude_unset=True, exclude_none=True)
     if "category" in changes:
         changes["category"] = _check_category(changes["category"]) or tx.category
     for field, value in changes.items():
@@ -115,6 +116,11 @@ def delete_transaction(tx_id: int, user: User = Depends(current_user), db: Sessi
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+def _csv_safe(text: str) -> str:
+    """Stop spreadsheets from treating a description like "=HYPERLINK(...)" as a formula."""
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
 @router.get("/transactions/export")
 def export_csv(
     start: date | None = None,
@@ -127,7 +133,7 @@ def export_csv(
     writer = csv.writer(buf)
     writer.writerow(["date", "description", "amount", "category"])
     for t in rows:
-        writer.writerow([t.date.isoformat(), t.description, f"{t.amount:.2f}", t.category])
+        writer.writerow([t.date.isoformat(), _csv_safe(t.description), f"{t.amount:.2f}", t.category])
     return Response(
         buf.getvalue(),
         media_type="text/csv",

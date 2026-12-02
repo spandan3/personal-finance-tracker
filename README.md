@@ -48,8 +48,8 @@ npm install
 npm run dev                        # http://localhost:5173
 ```
 
-Click **Try the demo account** (`demo@financeai.app` / `demo1234`) or create
-your own account. Data is stored in `backend/finance.db`. Optional settings
+Click **Try the demo account** (`demo@financeai.app` / `demo1234`; it's shared and
+resets daily) or create your own account. Data is stored in `backend/finance.db`. Optional settings
 (Postgres URL, token secret, CORS origins) are listed in
 [`backend/.env.example`](backend/.env.example).
 
@@ -78,7 +78,8 @@ your own account. Data is stored in `backend/finance.db`. Optional settings
   |---|---:|---:|
   | Text model alone (7 classes, chance ≈ 14%) | 61% | 0.62 |
 
-  The keyword layer handles common merchants deterministically. The model is the
+  The keyword layer handles common merchants deterministically and isn't
+  included in that number. The model is the
   fallback for everything else, which is why low-confidence predictions are
   surfaced for review instead of being trusted blindly.
 - The previous version used a 127 MB fastai/PyTorch model that needed ~1 GB of
@@ -111,11 +112,16 @@ python -m ml.train                 # writes ml/model.joblib and ml/metrics.json
 ## Development
 
 ```bash
-cd backend && pytest && ruff check .          # API, auth, ownership and classifier tests
-cd frontend && npm test && npm run lint && npm run build
+# backend (from backend/, with requirements-dev.txt installed)
+pytest && ruff check .
 ```
 
-CI runs both on every push.
+```bash
+# frontend (from frontend/)
+npm test && npm run lint && npm run build
+```
+
+CI runs both on pushes to `main` and on pull requests.
 
 ```
 backend/
@@ -132,7 +138,7 @@ docs/screenshots/
 
 - **Backend** (Render, Railway, Fly...): `backend/Procfile` runs
   `uvicorn app.main:app`. Set `DATABASE_URL` (Postgres), `SECRET_KEY` and
-  `CORS_ORIGINS`.
+  `CORS_ORIGINS`. Set `SEED_DEMO_USER=false` if you don't want a public demo account.
 - **Frontend** (Vercel/Netlify): build `frontend/` with `VITE_API_URL` pointing
   at the backend. `vercel.json` handles client-side routes.
 

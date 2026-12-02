@@ -29,7 +29,9 @@ export function AddTransactionForm({ onAdded }: { onAdded: (tx: Transaction) => 
     setSaving(true)
     setError(null)
     try {
-      const tx = await api.createTransaction({ description: description.trim(), amount: value, date, category })
+      // Only send a category the user chose; otherwise the API categorises the final text
+      // (the suggestion shown may still be for what was typed a moment ago).
+      const tx = await api.createTransaction({ description: description.trim(), amount: value, date, category: override })
       onAdded(tx)
       setDescription("")
       setAmount("")

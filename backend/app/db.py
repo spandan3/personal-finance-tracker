@@ -22,4 +22,8 @@ def get_db() -> Iterator[Session]:
 def init_db() -> None:
     from . import models  # noqa: F401  (register tables)
 
-    Base.metadata.create_all(engine)
+    try:
+        Base.metadata.create_all(engine)
+    except Exception:
+        # Another worker created the tables at the same moment; a second pass is a no-op.
+        Base.metadata.create_all(engine)

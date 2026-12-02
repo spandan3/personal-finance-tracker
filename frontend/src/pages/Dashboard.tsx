@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { CalendarRange, Download, Loader2, Receipt, Search, Tag, Trash2, Upload, Wallet } from "lucide-react"
@@ -34,19 +34,30 @@ export default function Dashboard() {
   const [error, setError] = useState<string | null>(null)
 
   const start = PERIODS.find((p) => p.key === period)!.start()
+  const latestRequest = useRef(0)
 
   const load = useCallback(async () => {
+    // Ignore responses from an older period if the user has switched since.
+    const id = ++latestRequest.current
     setError(null)
     try {
       const [s, t] = await Promise.all([api.summary({ start }), api.transactions({ start })])
+      if (id !== latestRequest.current) return
       setSummary(s)
       setTransactions(t)
+      setShown(PAGE_SIZE)
     } catch (e) {
-      setError((e as Error).message)
+      if (id === latestRequest.current) setError((e as Error).message)
     } finally {
-      setLoading(false)
+      if (id === latestRequest.current) setLoading(false)
     }
   }, [start])
+
+  const refreshSummary = () =>
+    api
+      .summary({ start })
+      .then(setSummary)
+      .catch((e: Error) => setError(e.message))
 
   useEffect(() => {
     load()
@@ -63,7 +74,7 @@ export default function Dashboard() {
     setTransactions((all) => all.map((t) => (t.id === tx.id ? { ...t, category } : t)))
     try {
       await api.updateTransaction(tx.id, { category })
-      setSummary(await api.summary({ start }))
+      await refreshSummary()
     } catch (e) {
       setError((e as Error).message)
       load()
@@ -75,7 +86,7 @@ export default function Dashboard() {
     setTransactions((all) => all.filter((t) => t.id !== tx.id))
     try {
       await api.deleteTransaction(tx.id)
-      setSummary(await api.summary({ start }))
+      await refreshSummary()
     } catch (e) {
       setError((e as Error).message)
       load()
@@ -83,7 +94,13 @@ export default function Dashboard() {
   }
 
   const exportCsv = async () => {
-    const csv = await api.exportCsv({ start })
+    let csv: string
+    try {
+      csv = await api.exportCsv({ start })
+    } catch (e) {
+      setError((e as Error).message)
+      return
+    }
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }))
     const a = Object.assign(document.createElement("a"), { href: url, download: "transactions.csv" })
     a.click()
@@ -107,7 +124,9 @@ export default function Dashboard() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Spending overview</h1>
           <p className="text-sm text-slate-500">
-            {user?.is_demo ? "You're exploring the demo account. Changes reset monthly." : "Your categorised spending."}
+            {user?.is_demo
+              ? "You're exploring the shared demo account. It resets daily."
+              : "Your categorised spending."}
           </p>
         </div>
         <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
@@ -210,7 +229,7 @@ export default function Dashboard() {
         <AddTransactionForm
           onAdded={(tx) => {
             setTransactions((all) => [tx, ...all].sort((a, b) => b.date.localeCompare(a.date)))
-            api.summary({ start }).then(setSummary)
+            refreshSummary()
           }}
         />
       </section>

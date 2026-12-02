@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..auth import create_token, current_user, hash_password, verify_password
@@ -21,7 +22,11 @@ def signup(body: Credentials, db: Session = Depends(get_db)):
         raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists")
     user = User(email=body.email, password_hash=hash_password(body.password))
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:  # two sign-ups for the same email at once
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, "An account with this email already exists") from None
     return TokenOut(access_token=create_token(user.id), user=_user_out(user))
 
 

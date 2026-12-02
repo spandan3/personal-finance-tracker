@@ -1,5 +1,6 @@
 """Settings, read from environment variables (and a .env file if present)."""
 
+import logging
 import os
 import secrets
 from pathlib import Path
@@ -15,9 +16,27 @@ DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{BACKEND_DIR / 'finance.db'
 if DATABASE_URL.startswith("postgres://"):  # Heroku/Render style URLs
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 
-# Used to sign login tokens. A random key is fine locally but logs everyone out on
-# restart, so set a fixed SECRET_KEY in production.
-SECRET_KEY = os.getenv("SECRET_KEY") or secrets.token_urlsafe(32)
+
+def _secret_key() -> str:
+    """
+    Key used to sign login tokens. Set SECRET_KEY in production. Without it, a key is
+    generated once and kept in backend/.secret_key, so tokens survive restarts and are
+    shared by every worker process on this machine.
+    """
+    if key := os.getenv("SECRET_KEY"):
+        return key
+    path = BACKEND_DIR / ".secret_key"
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_urlsafe(48))
+        logging.getLogger("financeai").warning("SECRET_KEY not set; generated one in %s", path)
+    except FileExistsError:
+        pass
+    return path.read_text().strip()
+
+
+SECRET_KEY = _secret_key()
 TOKEN_TTL_HOURS = int(os.getenv("TOKEN_TTL_HOURS", "168"))
 
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]

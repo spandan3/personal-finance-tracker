@@ -2,10 +2,11 @@
 
 import csv
 import random
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .auth import hash_password
@@ -74,23 +75,34 @@ def demo_transactions(today: date | None = None, seed: int = 7) -> list[Transact
     return items
 
 
+RESET_AFTER = timedelta(days=1)
+
+
 def seed_demo_user(db: Session) -> None:
-    """Create the demo user once; refresh its data if it is more than a month stale."""
+    """
+    Create the shared demo account, and reset its data once it is a day old, so
+    visitors' edits don't pile up. ``created_at`` records when it was last seeded.
+
+    Safe to call from several worker processes at once: a worker that loses the race
+    to create or reset the account just leaves it to the winner.
+    """
     from .routes.transactions import _build
 
-    user = db.scalar(select(User).where(User.email == DEMO_EMAIL))
-    if user is None:
-        user = User(email=DEMO_EMAIL, password_hash=hash_password(DEMO_PASSWORD))
-        db.add(user)
-        db.flush()
-    else:
-        latest = db.scalar(
-            select(Transaction.date).where(Transaction.user_id == user.id).order_by(Transaction.date.desc())
-        )
-        if latest and (date.today() - latest).days < 30:
-            return
-        for tx in list(user.transactions):
-            db.delete(tx)
-        db.flush()
-    db.add_all(_build(user, demo_transactions()))
-    db.commit()
+    try:
+        user = db.scalar(select(User).where(User.email == DEMO_EMAIL))
+        if user is None:
+            user = User(email=DEMO_EMAIL, password_hash=hash_password(DEMO_PASSWORD))
+            db.add(user)
+            db.flush()
+        else:
+            seeded = user.created_at
+            if seeded.tzinfo is None:  # SQLite returns naive datetimes
+                seeded = seeded.replace(tzinfo=UTC)
+            if datetime.now(UTC) - seeded < RESET_AFTER:
+                return
+            db.execute(delete(Transaction).where(Transaction.user_id == user.id))
+            user.created_at = datetime.now(UTC)
+        db.add_all(_build(user, demo_transactions()))
+        db.commit()
+    except IntegrityError:
+        db.rollback()

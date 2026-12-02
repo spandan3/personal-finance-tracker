@@ -1,6 +1,25 @@
 from datetime import date as Date
+from datetime import timedelta
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+Description = Annotated[str, Field(min_length=1, max_length=500)]
+
+
+def _clean_description(v: str | None) -> str | None:
+    if v is None:
+        return v
+    v = v.strip()
+    if not v:
+        raise ValueError("Description can't be empty")
+    return v
+
+
+def _check_date(v: Date | None) -> Date | None:
+    if v is not None and not (Date(1970, 1, 1) <= v <= Date.today() + timedelta(days=366)):
+        raise ValueError("Date must be between 1970 and one year from today")
+    return v
 
 
 class Credentials(BaseModel):
@@ -30,7 +49,7 @@ class TokenOut(BaseModel):
 
 
 class PredictIn(BaseModel):
-    description: str = Field(min_length=1, max_length=500)
+    description: Description
 
 
 class Alternative(BaseModel):
@@ -47,22 +66,29 @@ class PredictionOut(BaseModel):
 
 
 class ClassifyIn(BaseModel):
-    descriptions: list[str] = Field(max_length=5000)
+    descriptions: list[Annotated[str, Field(max_length=500)]] = Field(max_length=5000)
 
 
 class TransactionIn(BaseModel):
-    description: str = Field(min_length=1, max_length=500)
+    description: Description
     amount: float = Field(gt=0, lt=1e9)
     date: Date
     # Leave empty to let the classifier choose.
     category: str | None = None
 
+    _desc = field_validator("description")(_clean_description)
+    _date = field_validator("date")(_check_date)
+
 
 class TransactionUpdate(BaseModel):
-    description: str | None = Field(default=None, min_length=1, max_length=500)
+    # Omitted or null fields are left unchanged.
+    description: Description | None = None
     amount: float | None = Field(default=None, gt=0, lt=1e9)
     date: Date | None = None
     category: str | None = None
+
+    _desc = field_validator("description")(_clean_description)
+    _date = field_validator("date")(_check_date)
 
 
 class TransactionOut(BaseModel):

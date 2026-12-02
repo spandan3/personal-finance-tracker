@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react"
-import { api, DEMO_ACCOUNT, tokenStore, type User } from "@/lib/api"
+import { api, ApiError, DEMO_ACCOUNT, tokenStore, type User } from "@/lib/api"
 
 interface AuthState {
   user: User | null
@@ -21,7 +21,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     api
       .me()
       .then(setUser)
-      .catch(() => tokenStore.set(null))
+      // Only a rejected token signs you out; a network blip keeps the session.
+      .catch((e) => e instanceof ApiError && e.status === 401 && tokenStore.set(null))
       .finally(() => setLoading(false))
   }, [])
 

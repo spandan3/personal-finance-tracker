@@ -12,6 +12,7 @@ export function usePrediction(description: string, delayMs = 300) {
     if (text.length < 2) {
       setPrediction(null)
       setError(null)
+      setLoading(false)
       return
     }
     let cancelled = false
@@ -26,6 +27,7 @@ export function usePrediction(description: string, delayMs = 300) {
     return () => {
       cancelled = true
       clearTimeout(timer)
+      setLoading(false)
     }
   }, [description, delayMs])
 
