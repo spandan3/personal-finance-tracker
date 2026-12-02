@@ -61,7 +61,7 @@ def demo_transactions(today: date | None = None, seed: int = 7) -> list[Transact
             desc = rng.choice(descriptions[category]).capitalize()
             amount = round(rng.triangular(low, high, low + (high - low) * 0.2), 2)
             day = start + timedelta(days=rng.randrange(DEMO_DAYS + 1))
-            items.append(TransactionIn(description=desc, amount=amount, date=day, category=category))
+            items.append(TransactionIn(description=desc, amount=amount, date=day))
 
     # Rent on the 1st of every month.
     month = date(start.year, start.month, 1)
