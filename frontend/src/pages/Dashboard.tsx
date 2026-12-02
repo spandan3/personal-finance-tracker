@@ -1,336 +1,339 @@
-import { useEffect, useState } from "react";
-import { createClient } from "@supabase/supabase-js";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
-import { PieChart, Pie, Cell, ResponsiveContainer } from "recharts";
-import { DollarSign, TrendingUp, CreditCard } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react"
+import { Link } from "react-router-dom"
+import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { CalendarRange, Download, Loader2, Receipt, Search, Tag, Trash2, Upload, Wallet } from "lucide-react"
+import { api, type Summary, type Transaction } from "@/lib/api"
+import { categoryStyle, CATEGORIES } from "@/lib/categories"
+import { formatDate, formatMoney, formatMonth, monthsAgoIso } from "@/lib/format"
+import { useAuth } from "@/auth"
+import { StatCard } from "@/components/StatCard"
+import { CategoryBadge, CategorySelect } from "@/components/CategoryBadge"
+import { AddTransactionForm } from "@/components/AddTransactionForm"
+import { cn } from "@/lib/utils"
 
-// Supabase client
-const supabase = createClient(
-  import.meta.env.VITE_SUPABASE_URL!,
-  import.meta.env.VITE_SUPABASE_ANON_KEY!
-);
+const PAGE_SIZE = 25
 
-interface Transaction {
-  id: number;
-  description: string;
-  amount: number;
-  category: string;
-  date: string;
-}
+const PERIODS = [
+  { key: "1", label: "This month", start: () => monthsAgoIso(0) },
+  { key: "3", label: "3 months", start: () => monthsAgoIso(2) },
+  { key: "6", label: "6 months", start: () => monthsAgoIso(5) },
+  { key: "all", label: "All time", start: () => undefined },
+] as const
 
-// Dummy data (used if user not logged in)
-const dummySummary = {
-  totalSpent: 3273.05,
-  topCategory: "housing",
-  totalTransactions: 45,
-};
+type PeriodKey = (typeof PERIODS)[number]["key"]
 
-const dummyCategoryData = [
-  { name: "housing", value: 1200.0, color: "#3b82f6" },
-  { name: "food", value: 650.45, color: "#ef4444" },
-  { name: "transportation", value: 420.78, color: "#10b981" },
-  { name: "healthcare", value: 280.5, color: "#f59e0b" },
-  { name: "shopping", value: 345.67, color: "#8b5cf6" },
-  { name: "entertainment", value: 180.25, color: "#06b6d4" },
-  { name: "miscellaneous", value: 195.4, color: "#6b7280" },
-];
+export default function Dashboard() {
+  const { user } = useAuth()
+  const [period, setPeriod] = useState<PeriodKey>("6")
+  const [summary, setSummary] = useState<Summary | null>(null)
+  const [transactions, setTransactions] = useState<Transaction[]>([])
+  const [search, setSearch] = useState("")
+  const [shown, setShown] = useState(PAGE_SIZE)
+  const [categoryFilter, setCategoryFilter] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
 
-const dummyTransactions = [
-  { id: 1, description: "Rent Payment", amount: -1200.0, category: "housing", date: "2024-01-15" },
-  { id: 2, description: "Grocery Shopping", amount: -89.45, category: "food", date: "2024-01-14" },
-  { id: 3, description: "Gas Station", amount: -45.3, category: "transportation", date: "2024-01-14" },
-  { id: 4, description: "Doctor Visit", amount: -150.0, category: "healthcare", date: "2024-01-13" },
-  { id: 5, description: "Movie Theater", amount: -24.5, category: "entertainment", date: "2024-01-12" },
-  { id: 6, description: "Clothing Store", amount: -75.2, category: "shopping", date: "2024-01-11" },
-  { id: 7, description: "Coffee Shop", amount: -12.45, category: "food", date: "2024-01-11" },
-  { id: 8, description: "Uber Ride", amount: -18.3, category: "transportation", date: "2024-01-10" },
-  { id: 9, description: "Pharmacy", amount: -35.75, category: "healthcare", date: "2024-01-10" },
-  { id: 10, description: "Office Supplies", amount: -42.15, category: "miscellaneous", date: "2024-01-09" },
-];
+  const start = PERIODS.find((p) => p.key === period)!.start()
 
-const chartConfig = {
-  spending: {
-    label: "Spending",
-  },
-  housing: {
-    label: "Housing",
-    color: "#3b82f6",
-  },
-  food: {
-    label: "Food",
-    color: "#ef4444",
-  },
-  transportation: {
-    label: "Transportation",
-    color: "#10b981",
-  },
-  healthcare: {
-    label: "Healthcare",
-    color: "#f59e0b",
-  },
-  shopping: {
-    label: "Shopping",
-    color: "#8b5cf6",
-  },
-  entertainment: {
-    label: "Entertainment",
-    color: "#06b6d4",
-  },
-  miscellaneous: {
-    label: "Miscellaneous",
-    color: "#6b7280",
-  },
-}
-
-function getCategoryColor(category: string) {
-  const colors: { [key: string]: string } = {
-    housing: "bg-blue-100 text-blue-800",
-    food: "bg-red-100 text-red-800",
-    transportation: "bg-green-100 text-green-800",
-    healthcare: "bg-yellow-100 text-yellow-800",
-    shopping: "bg-purple-100 text-purple-800",
-    entertainment: "bg-cyan-100 text-cyan-800",
-    miscellaneous: "bg-gray-100 text-gray-800",
-  }
-  return colors[category] || "bg-gray-100 text-gray-800"
-}
-
-export default function FinanceDashboard() {
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [userLoggedIn, setUserLoggedIn] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const load = useCallback(async () => {
+    setError(null)
+    try {
+      const [s, t] = await Promise.all([api.summary({ start }), api.transactions({ start })])
+      setSummary(s)
+      setTransactions(t)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setLoading(false)
+    }
+  }, [start])
 
   useEffect(() => {
-    const fetchData = async () => {
-      setLoading(true);
+    load()
+  }, [load])
 
-      // Check user login
-      const { data: authData } = await supabase.auth.getUser();
-      // console.log("Auth user:", authData.user.id);
-      if (!authData.user) {
-        setUserLoggedIn(false);
-        setLoading(false);
-        return;
-      }
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    return transactions.filter(
+      (t) => (!categoryFilter || t.category === categoryFilter) && (!q || t.description.toLowerCase().includes(q)),
+    )
+  }, [transactions, search, categoryFilter])
 
-      setUserLoggedIn(true);
+  const changeCategory = async (tx: Transaction, category: string) => {
+    setTransactions((all) => all.map((t) => (t.id === tx.id ? { ...t, category } : t)))
+    try {
+      await api.updateTransaction(tx.id, { category })
+      setSummary(await api.summary({ start }))
+    } catch (e) {
+      setError((e as Error).message)
+      load()
+    }
+  }
 
-      // Fetch transactions for logged-in user
-      const { data, error } = await supabase
-        .from("transactions")
-        .select("*")
-        .eq("user_id", authData.user.id)
-        .order("date", { ascending: false });
-      // console.log("Fetched Transactions:", data);
+  const remove = async (tx: Transaction) => {
+    if (!window.confirm(`Delete "${tx.description}"?`)) return
+    setTransactions((all) => all.filter((t) => t.id !== tx.id))
+    try {
+      await api.deleteTransaction(tx.id)
+      setSummary(await api.summary({ start }))
+    } catch (e) {
+      setError((e as Error).message)
+      load()
+    }
+  }
 
-      if (!error && data) {
-        const transformed = data.map((t: any) => ({
-        id: t.id,
-        description: t.description,
-        amount: t.amount,
-        category: t.predicted_category, 
-        date: t.date,
-        }));
+  const exportCsv = async () => {
+    const csv = await api.exportCsv({ start })
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }))
+    const a = Object.assign(document.createElement("a"), { href: url, download: "transactions.csv" })
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
-        setTransactions(transformed as Transaction[]);
-      }
-      setLoading(false);
-    };
-
-    fetchData();
-  }, []);
-
-  
-  // If logged in but no data
-  if (userLoggedIn && !loading && transactions.length === 0) {
+  if (loading) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50">
-        <Card className="max-w-md w-full text-center shadow-lg p-6">
-          <CardHeader>
-            <CardTitle className="text-2xl font-bold">No Transactions Yet</CardTitle>
-            <CardDescription>Add your first transaction using the Predict Transaction page.</CardDescription>
-          </CardHeader>
-        </Card>
+      <div className="flex justify-center py-24 text-slate-500">
+        <Loader2 className="h-6 w-6 animate-spin" />
       </div>
-    );
+    )
   }
 
-  const usingDummy = !userLoggedIn || transactions.length === 0;
-
-  const displayTransactions = transactions.length > 0 ? transactions : dummyTransactions;
-  // console.log("Displaying Transactions:", displayTransactions);
-
-  const totalSpent = usingDummy
-    ? dummySummary.totalSpent
-    : displayTransactions.reduce((sum, t) => sum + t.amount, 0);
-
-  const topCategory = usingDummy
-    ? dummySummary.topCategory
-    : Object.entries(
-        displayTransactions.reduce((acc: any, t) => {
-          acc[t.category] = (acc[t.category] || 0) + t.amount;
-          return acc;
-        }, {})
-      ).sort((a: any, b: any) => b[1] - a[1])[0]?.[0] || "N/A";
-    
-  const totalTransactions = usingDummy ? dummySummary.totalTransactions : displayTransactions.length;
-  
-  interface CategoryData {
-    name: string;
-    value: number;
-    color: string;
-  }
-
-  const categoryData: CategoryData[] = usingDummy
-    ? dummyCategoryData
-    : Object.entries(
-        displayTransactions.reduce((acc: any, t) => {
-          acc[t.category] = (acc[t.category] || 0) + t.amount;
-          return acc;
-        }, {})
-      ).map(([name, value], i) => ({
-        name,
-        value: value as number,
-        color: ["#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#06b6d4", "#6b7280"][i % 7],
-      }));
+  const pieData = (summary?.by_category ?? []).map((c) => ({ ...c, name: categoryStyle(c.category).label }))
+  const corrected = transactions.filter((t) => t.category !== t.predicted_category).length
 
   return (
-    <div className="min-h-screen bg-gray-50 p-4 md:p-6 lg:p-8">
-      <div className="mx-auto max-w-7xl space-y-8">
-        {/* Header */}
-        <div className="space-y-2">
-          <h1 className="text-3xl font-bold tracking-tight text-gray-900">Personal Finance Dashboard</h1>
-          <p className="text-gray-600">Track your spending and manage your finances</p>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Spending overview</h1>
+          <p className="text-sm text-slate-500">
+            {user?.is_demo ? "You're exploring the demo account. Changes reset monthly." : "Your categorised spending."}
+          </p>
         </div>
-
-        {/* Summary Cards */}
-        <div className="grid gap-6 md:grid-cols-3">
-          <Card className="border-0 shadow-sm">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-gray-600">Total Spent</CardTitle>
-              <DollarSign className="h-4 w-4 text-gray-400" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-gray-900">${totalSpent.toFixed(2).toLocaleString()}</div>
-              <p className="text-xs text-gray-500 mt-1">This month</p>
-            </CardContent>
-          </Card>
-
-          <Card className="border-0 shadow-sm">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-gray-600">Top Category</CardTitle>
-              <TrendingUp className="h-4 w-4 text-gray-400" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-gray-900">{topCategory}</div>
-              <p className="text-xs text-gray-500 mt-1">Highest spending</p>
-            </CardContent>
-          </Card>
-
-          <Card className="border-0 shadow-sm">
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-gray-600">Total Transactions</CardTitle>
-              <CreditCard className="h-4 w-4 text-gray-400" />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-gray-900">{totalTransactions}</div>
-              <p className="text-xs text-gray-500 mt-1">This month</p>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Charts and Transactions */}
-        <div className="grid gap-8 lg:grid-cols-2">
-          {/* Pie Chart */}
-          <Card className="border-0 shadow-sm">
-            <CardHeader>
-              <CardTitle className="text-lg font-semibold text-gray-900">Spending by Category</CardTitle>
-              <CardDescription className="text-gray-600">Breakdown of your expenses this month</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <ChartContainer config={chartConfig} className="mx-auto aspect-square max-h-[300px]">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={categoryData}
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={60}
-                      outerRadius={120}
-                      paddingAngle={2}
-                      dataKey="value"
-                    >
-                      {categoryData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <ChartTooltip
-                      content={<ChartTooltipContent />}
-                      formatter={(value) => ["Amount: ",`$${Number(value).toFixed(2)}`]}
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </ChartContainer>
-
-              {/* Legend */}
-              <div className="mt-6 grid grid-cols-2 gap-2 text-sm">
-                {categoryData.map((category) => (
-                  <div key={category.name} className="flex items-center gap-2">
-                    <div className="h-3 w-3 rounded-full" style={{ backgroundColor: category.color }} />
-                    <span className="text-gray-600 truncate">{category.name}</span>
-                    <span className="ml-auto font-medium text-gray-900">${category.value.toFixed(2)}</span>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Recent Transactions */}
-          <Card className="border-0 shadow-sm">
-            <CardHeader>
-              <CardTitle className="text-lg font-semibold text-gray-900">Recent Transactions</CardTitle>
-              <CardDescription className="text-gray-600">
-                 {usingDummy ? "Sample data shown for guests" : "Your latest spending activity"}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="overflow-hidden">
-                <Table>
-                  <TableHeader>
-                    <TableRow className="border-gray-200">
-                      <TableHead className="text-gray-600 font-medium">Description</TableHead>
-                      <TableHead className="text-gray-600 font-medium">Amount</TableHead>
-                      <TableHead className="text-gray-600 font-medium">Category</TableHead>
-                      <TableHead className="text-gray-600 font-medium">Date</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {displayTransactions.slice(0, 10).map((t) => (
-                      <TableRow key={t.id} className="border-gray-100">
-                        <TableCell className="font-medium text-gray-900">{t.description}</TableCell>
-                        <TableCell className="font-semibold text-red-600">
-                          ${Math.abs(t.amount).toFixed(2)}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="secondary" className={`${getCategoryColor(t.category)} border-0`}>
-                            {t.category}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-gray-600">
-                          {new Date(t.date).toLocaleDateString()}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
+        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-xs">
+          {PERIODS.map((p) => (
+            <button
+              key={p.key}
+              onClick={() => setPeriod(p.key)}
+              className={cn(
+                "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
+                period === p.key ? "bg-blue-600 text-white" : "text-slate-600 hover:bg-slate-100",
+              )}
+            >
+              {p.label}
+            </button>
+          ))}
         </div>
       </div>
+
+      {error && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="Total spent" value={formatMoney(summary?.total_spent ?? 0)} icon={Wallet} />
+        <StatCard
+          label="Transactions"
+          value={String(summary?.transaction_count ?? 0)}
+          hint={corrected ? `${corrected} re-categorised by you` : undefined}
+          icon={Receipt}
+        />
+        <StatCard label="Average transaction" value={formatMoney(summary?.average_transaction ?? 0)} icon={CalendarRange} />
+        <StatCard
+          label="Top category"
+          value={summary?.top_category ? categoryStyle(summary.top_category).label : "—"}
+          hint={summary?.by_category[0] ? `${formatMoney(summary.by_category[0].total)} spent` : undefined}
+          icon={Tag}
+        />
+      </div>
+
+      {summary && summary.transaction_count === 0 ? (
+        <EmptyState />
+      ) : (
+        <div className="grid gap-4 lg:grid-cols-5">
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-2">
+            <h2 className="font-semibold text-slate-900">By category</h2>
+            <div className="mt-2 flex flex-col items-center gap-4 sm:flex-row lg:flex-col xl:flex-row">
+              <div className="h-52 w-52 shrink-0">
+                <ResponsiveContainer>
+                  <PieChart>
+                    <Pie data={pieData} dataKey="total" nameKey="name" innerRadius={55} outerRadius={90} paddingAngle={2}>
+                      {pieData.map((d) => (
+                        <Cell key={d.category} fill={categoryStyle(d.category).color} />
+                      ))}
+                    </Pie>
+                    <Tooltip formatter={(v: number) => formatMoney(v)} />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <ul className="w-full space-y-2 text-sm">
+                {pieData.map((d) => (
+                  <li key={d.category} className="flex items-center justify-between gap-3">
+                    <span className="flex items-center gap-2 text-slate-600">
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ background: categoryStyle(d.category).color }} />
+                      {d.name}
+                    </span>
+                    <span className="font-medium text-slate-900">
+                      {formatMoney(d.total)}
+                      <span className="ml-2 text-xs font-normal text-slate-400">
+                        {Math.round((d.total / (summary?.total_spent || 1)) * 100)}%
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-3">
+            <h2 className="font-semibold text-slate-900">By month</h2>
+            <div className="mt-4 h-64">
+              <ResponsiveContainer>
+                <BarChart data={summary?.by_month ?? []} margin={{ left: 8, right: 8 }}>
+                  <CartesianGrid vertical={false} stroke="#e2e8f0" />
+                  <XAxis dataKey="month" tickFormatter={(m) => formatMonth(m)} tickLine={false} axisLine={false} />
+                  <YAxis
+                    tickFormatter={(v: number) => (v >= 1000 ? `$${Math.round(v / 100) / 10}k` : `$${v}`)}
+                    tickLine={false}
+                    axisLine={false}
+                    width={48}
+                  />
+                  <Tooltip formatter={(v: number) => formatMoney(v)} labelFormatter={(m) => formatMonth(String(m), true)} />
+                  <Bar dataKey="total" name="Spent" fill="#2563eb" radius={[6, 6, 0, 0]} maxBarSize={48} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+        </div>
+      )}
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+        <h2 className="mb-3 font-semibold text-slate-900">Add a transaction</h2>
+        <AddTransactionForm
+          onAdded={(tx) => {
+            setTransactions((all) => [tx, ...all].sort((a, b) => b.date.localeCompare(a.date)))
+            api.summary({ start }).then(setSummary)
+          }}
+        />
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-col gap-3 border-b border-slate-200 p-5 md:flex-row md:items-center md:justify-between">
+          <h2 className="font-semibold text-slate-900">
+            Transactions <span className="text-sm font-normal text-slate-400">({visible.length})</span>
+          </h2>
+          <div className="flex flex-wrap gap-2">
+            <label className="relative">
+              <Search className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-slate-400" />
+              <input
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value)
+                  setShown(PAGE_SIZE)
+                }}
+                placeholder="Search"
+                className="w-44 rounded-md border border-slate-200 py-2 pr-3 pl-8 text-sm focus:border-blue-500 focus:outline-none"
+              />
+            </label>
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="rounded-md border border-slate-200 bg-white px-2 py-2 text-sm"
+              aria-label="Filter by category"
+            >
+              <option value="">All categories</option>
+              {CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {categoryStyle(c).label}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={exportCsv}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-4 w-4" /> Export
+            </button>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs tracking-wide text-slate-500 uppercase">
+              <tr>
+                <th className="px-5 py-3 font-medium">Date</th>
+                <th className="px-5 py-3 font-medium">Description</th>
+                <th className="px-5 py-3 font-medium">Category</th>
+                <th className="px-5 py-3 text-right font-medium">Amount</th>
+                <th className="w-12 px-5 py-3" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {visible.slice(0, shown).map((t) => (
+                <tr key={t.id} className="hover:bg-slate-50/60">
+                  <td className="px-5 py-3 whitespace-nowrap text-slate-500">{formatDate(t.date)}</td>
+                  <td className="px-5 py-3 font-medium text-slate-900">{t.description}</td>
+                  <td className="px-5 py-3">
+                    <CategorySelect value={t.category} onChange={(c) => changeCategory(t, c)} />
+                    {t.category !== t.predicted_category && (
+                      <span className="ml-2 text-xs text-slate-400" title="The model's original suggestion">
+                        was {categoryStyle(t.predicted_category).label}
+                      </span>
+                    )}
+                  </td>
+                  <td className="px-5 py-3 text-right font-medium whitespace-nowrap text-slate-900">
+                    {formatMoney(t.amount)}
+                  </td>
+                  <td className="px-5 py-3 text-right">
+                    <button
+                      onClick={() => remove(t)}
+                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                      aria-label={`Delete ${t.description}`}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+              {visible.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-5 py-10 text-center text-slate-500">
+                    No transactions match.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          {visible.length > shown && (
+            <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3 text-sm text-slate-500">
+              <span>
+                Showing {shown} of {visible.length}
+              </span>
+              <button
+                onClick={() => setShown((n) => n + PAGE_SIZE * 2)}
+                className="rounded-md border border-slate-200 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Show more
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  )
+}
+
+function EmptyState() {
+  return (
+    <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
+      <CategoryBadge category="food" className="mb-3" />
+      <h2 className="text-lg font-semibold text-slate-900">No transactions in this period</h2>
+      <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
+        Add one below, or import a CSV export from your bank and FinanceAI will categorise every row.
+      </p>
+      <Link
+        to="/import"
+        className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+      >
+        <Upload className="h-4 w-4" /> Import CSV
+      </Link>
     </div>
   )
 }
